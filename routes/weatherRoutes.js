@@ -58,7 +58,8 @@ router.get("/", async (req, res) => {
       hourly: [
         "temperature_2m",
         "precipitation_probability",
-        "precipitation",
+        "weather_code",
+        "is_day",
       ].join(","),
       daily: [
         "temperature_2m_max",
