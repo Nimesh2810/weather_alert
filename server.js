@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const express = require("express");
@@ -11,31 +12,76 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.get("/", (req, res) => {
-  console.log(req.method, req.url);
-  res.json({
-    message: "WeatherGuard API is running",
-  });
-});
+// MongoDB connection cache for Vercel
+const cached = global.mongooseCache || {
+    conn: null,
+    promise: null
+};
 
-app.use("/api/weather", weatherRoutes);
+global.mongooseCache = cached;
 
-const PORT = process.env.PORT || 5000;
-
-async function startServer() {
-    try {
-        await mongoose.connect(process.env.MONGODB_URI);
-
-        console.log("MongoDB connected successfully");
-
-        app.listen(PORT, "0.0.0.0", () => {
-            console.log(`WeatherGuard API running at http://0.0.0.0:${PORT}`);
-        });
-
-    } catch (error) {
-        console.error("Server startup failed:", error);
-        process.exit(1);
+async function connectDB() {
+    if (!process.env.MONGODB_URI) {
+        throw new Error("MONGODB_URI environment variable is missing");
     }
+
+    if (
+        cached.conn &&
+        mongoose.connection.readyState === 1
+    ) {
+        return cached.conn;
+    }
+
+    if (!cached.promise) {
+        cached.promise = mongoose
+            .connect(process.env.MONGODB_URI)
+            .then((connection) => connection)
+            .catch((error) => {
+                cached.promise = null;
+                throw error;
+            });
+    }
+
+    cached.conn = await cached.promise;
+
+    return cached.conn;
 }
 
-startServer();
+// Health check
+app.get("/", (req, res) => {
+    res.status(200).json({
+        success: true,
+        message: "WeatherGuard API is running"
+    });
+});
+
+// MongoDB connection before weather routes
+app.use("/api/weather", async (req, res, next) => {
+    try {
+        await connectDB();
+        next();
+    } catch (error) {
+        console.error("MongoDB connection failed:", error);
+
+        res.status(503).json({
+            success: false,
+            message: "Database connection unavailable"
+        });
+    }
+});
+
+// Weather routes
+app.use("/api/weather", weatherRoutes);
+
+// Global error handler
+app.use((error, req, res, next) => {
+    console.error("API Error:", error);
+
+    res.status(500).json({
+        success: false,
+        message: "Internal server error"
+    });
+});
+
+// Export Express application for Vercel
+module.exports = app;
